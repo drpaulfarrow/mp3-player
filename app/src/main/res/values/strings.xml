@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MP3 Player</string>
+    <string name="filter_all">All</string>
+    <string name="filter_downloads">Downloads</string>
+    <string name="refresh">Refresh</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="previous">Previous</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="nothing_playing">Nothing playing</string>
+    <string name="need_permission">MP3 Player needs permission to see the music and audio files on this phone.</string>
+    <string name="grant">Allow access</string>
+    <string name="no_tracks">No MP3 files found. Download one, then tap refresh.</string>
+    <string name="no_downloads">No MP3 files in Downloads. Tap All to see the rest.</string>
+    <string name="channel_name">Playback</string>
+    <string name="cannot_play">Could not play that file</string>
+</resources>
