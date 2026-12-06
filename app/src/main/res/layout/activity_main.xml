@@ -48,6 +48,14 @@
             android:textSize="13sp" />
 
         <ImageButton
+            android:id="@+id/add"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/add_files"
+            android:src="@drawable/ic_add" />
+
+        <ImageButton
             android:id="@+id/refresh"
             android:layout_width="48dp"
             android:layout_height="48dp"

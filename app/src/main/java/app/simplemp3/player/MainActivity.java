@@ -2,6 +2,8 @@ package app.simplemp3.player;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.ComponentName;
 import android.content.ContentUris;
 import android.content.Context;
@@ -10,6 +12,7 @@ import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.MediaMetadataRetriever;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
@@ -31,9 +34,14 @@ import android.widget.ImageButton;
 import android.widget.ListView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -42,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class MainActivity extends Activity implements PlayerService.Listener {
 
     private static final int REQ_PERMISSIONS = 1;
+    private static final int REQ_PICK = 2;
     private static final String PREF_DOWNLOADS_ONLY = "downloads_only";
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -135,6 +144,30 @@ public class MainActivity extends Activity implements PlayerService.Listener {
                 if (service != null && position >= 0 && position < shown.size()) {
                     service.playQueue(new ArrayList<>(shown), position);
                 }
+            }
+        });
+
+        list.setOnItemLongClickListener(new AdapterView.OnItemLongClickListener() {
+            @Override
+            public boolean onItemLongClick(AdapterView<?> parent, View view, int position, long id) {
+                if (position < 0 || position >= shown.size()) return false;
+                final Track t = shown.get(position);
+                if (!isAdded(t)) return false;
+                new AlertDialog.Builder(MainActivity.this)
+                        .setMessage(getString(R.string.remove_confirm, t.title))
+                        .setPositiveButton(R.string.remove, (dialog, which) -> {
+                            new File(t.path).delete();
+                            loadTracks(false);
+                        })
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show();
+                return true;
+            }
+        });
+        findViewById(R.id.add).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickFiles();
             }
         });
 
@@ -275,6 +308,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
     }
 
     private String displayName(Uri uri) {
+        return stripExtension(rawName(uri));
+    }
+
+    private String rawName(Uri uri) {
         String name = null;
         try (Cursor c = getContentResolver().query(uri,
                 new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
@@ -283,7 +320,133 @@ public class MainActivity extends Activity implements PlayerService.Listener {
         }
         if (name == null || name.isEmpty()) name = uri.getLastPathSegment();
         if (name == null) name = getString(R.string.app_name);
-        return stripExtension(name);
+        return name;
+    }
+
+    // ---------------------------------------------------------------- adding files by hand
+
+    private File addedDir() {
+        File dir = new File(getFilesDir(), "added");
+        dir.mkdirs();
+        return dir;
+    }
+
+    private boolean isAdded(Track t) {
+        return t.path != null && t.path.startsWith(addedDir().getAbsolutePath() + "/");
+    }
+
+    /** Opens the system file picker, which also offers the work profile where the phone allows it. */
+    private void pickFiles() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("audio/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        try {
+            startActivityForResult(i, REQ_PICK);
+        } catch (Exception e) {
+            Toast.makeText(this, R.string.add_failed, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_PICK || resultCode != RESULT_OK || data == null) return;
+        final List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) return;
+        new Thread(() -> {
+            int ok = 0;
+            for (Uri u : uris) {
+                if (copyIn(u)) ok++;
+            }
+            final int added = ok;
+            final int failed = uris.size() - ok;
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                if (failed > 0) {
+                    Toast.makeText(this, R.string.add_failed, Toast.LENGTH_LONG).show();
+                } else {
+                    Toast.makeText(this, getString(R.string.added_count, added),
+                            Toast.LENGTH_SHORT).show();
+                }
+                if (added > 0) {
+                    downloadsOnly = false;
+                    prefs.edit().putBoolean(PREF_DOWNLOADS_ONLY, false).apply();
+                    loadTracks(false);
+                }
+            });
+        }).start();
+    }
+
+    /** Copies a picked file into the app's own storage so it stays playable later. */
+    private boolean copyIn(Uri uri) {
+        String name = rawName(uri).replaceAll("[/\\\\:*?\"<>|]", "_");
+        int dot = name.lastIndexOf('.');
+        String base = dot > 0 ? name.substring(0, dot) : name;
+        String ext = dot > 0 ? name.substring(dot) : ".mp3";
+        File dir = addedDir();
+        File out = new File(dir, base + ext);
+        int n = 1;
+        while (out.exists()) {
+            out = new File(dir, base + " (" + n++ + ")" + ext);
+        }
+        boolean ok = false;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in != null) {
+                try (OutputStream os = new FileOutputStream(out)) {
+                    byte[] buf = new byte[65536];
+                    int r;
+                    while ((r = in.read(buf)) > 0) {
+                        os.write(buf, 0, r);
+                    }
+                }
+                ok = out.length() > 0;
+            }
+        } catch (Exception ignored) {
+        }
+        if (!ok) out.delete();
+        return ok;
+    }
+
+    private List<Track> addedTracks() {
+        List<Track> out = new ArrayList<>();
+        File[] files = addedDir().listFiles();
+        if (files == null) return out;
+        Arrays.sort(files, (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+        String folder = getString(R.string.added);
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String title = stripExtension(f.getName());
+            String artist = "";
+            long duration = 0;
+            MediaMetadataRetriever r = new MediaMetadataRetriever();
+            try {
+                r.setDataSource(f.getAbsolutePath());
+                String t = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
+                if (t != null && !t.trim().isEmpty()) title = t.trim();
+                String a = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
+                if (a != null) artist = a.trim();
+                String d = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (d != null) duration = Long.parseLong(d);
+            } catch (Exception ignored) {
+            } finally {
+                try {
+                    r.release();
+                } catch (Exception ignored) {
+                }
+            }
+            out.add(new Track(Uri.fromFile(f), title, artist, folder, f.getAbsolutePath(), duration));
+        }
+        return out;
     }
 
     // ---------------------------------------------------------------- permissions
@@ -363,6 +526,10 @@ public class MainActivity extends Activity implements PlayerService.Listener {
 
     private List<Track> queryTracks() {
         List<Track> out = new ArrayList<>();
+        try {
+            out.addAll(addedTracks());
+        } catch (Exception ignored) {
+        }
         String[] projection = {
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,

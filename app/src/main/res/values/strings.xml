@@ -12,8 +12,14 @@
     <string name="nothing_playing">Nothing playing</string>
     <string name="need_permission">MP3 Player needs permission to see the music and audio files on this phone.</string>
     <string name="grant">Allow access</string>
-    <string name="no_tracks">No MP3 files found. Download one, then tap refresh.</string>
     <string name="no_downloads">No MP3 files in Downloads. Tap All to see the rest.</string>
     <string name="channel_name">Playback</string>
     <string name="cannot_play">Could not play that file</string>
+    <string name="add_files">Add files</string>
+    <string name="added">Added</string>
+    <string name="added_count">Added %1$d</string>
+    <string name="add_failed">Some files could not be added. Your work profile may block sharing to personal apps.</string>
+    <string name="remove">Remove</string>
+    <string name="remove_confirm">Remove \u201c%1$s\u201d from the player?</string>
+    <string name="no_tracks">No MP3 files found. Download one and tap refresh, or tap + to add files.</string>
 </resources>
